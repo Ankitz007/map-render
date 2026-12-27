@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MapLibre GL · map-render</title>
+  <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script>
+</head>
+<body>
+  <main class="stage" id="stage"><div class="map" id="map"></div></main>
+
+  <script type="module">
+    import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+    import { config, renderNav, createPanel, styleSelect, setupSpots, spotColor, OPENFREEMAP_STYLES, maptilerStyles } from '/common.js';
+
+    renderNav();
+    const t0 = performance.now();
+    const panel = createPanel(
+      document.getElementById('stage'),
+      `MapLibre GL ${maplibregl.getVersion()} (vector, WebGL)`,
+      'OpenFreeMap needs no key. MapTiler styles need MAPTILER_API_KEY. Right-drag / Ctrl-drag to rotate & tilt.',
+    );
+
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: OPENFREEMAP_STYLES['OpenFreeMap Liberty'],
+      center: [config.center.lng, config.center.lat],
+      zoom: config.zoom,
+    });
+
+    panel.slot.append(styleSelect(
+      [
+        { label: 'OpenFreeMap (no key)', styles: OPENFREEMAP_STYLES },
+        { label: 'MapTiler', styles: maptilerStyles(config.maptilerKey), disabled: !config.maptilerKey },
+      ],
+      (url) => map.setStyle(url),
+    ));
+
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    map.addControl(new maplibregl.FullscreenControl(), 'top-right');
+    map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+
+    new maplibregl.Marker()
+      .setLngLat([config.center.lng, config.center.lat])
+      .setPopup(new maplibregl.Popup().setText('Hello from MapLibre GL!'))
+      .addTo(map)
+      .togglePopup();
+
+    const onSpotClick = setupSpots(panel.el, map.getContainer(), (spot, popup) => {
+      const m = new maplibregl.Marker({ color: spotColor(spot.category) })
+        .setLngLat([spot.lng, spot.lat])
+        .setPopup(new maplibregl.Popup().setDOMContent(popup))
+        .addTo(map);
+      return () => m.remove();
+    });
+
+    map.once('load', () => panel.loaded(performance.now() - t0));
+    const update = () => {
+      const c = map.getCenter();
+      panel.view(c.lat, c.lng, map.getZoom());
+    };
+    map.on('move', update);
+    map.on('click', (e) => {
+      panel.clicked(e.lngLat.lat, e.lngLat.lng);
+      onSpotClick(e.lngLat.lat, e.lngLat.lng);
+    });
+    update();
+  </script>
+</body>
+</html>

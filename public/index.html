@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>map-render · map provider demo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script>
+</head>
+<body>
+  <main class="content">
+    <div class="inner">
+      <h1>Map rendering providers</h1>
+      <p>Same location, different stacks. Open each demo or use <a href="/compare">Compare</a> to pan/zoom all of them in sync. On any single-map page, use <b>+ Add spot</b> to save your own cafes and places. They are stored on this server and appear on every map.</p>
+
+      <div class="cards">
+        <a class="card" href="/maplibre">
+          <h3>MapLibre GL</h3>
+          <p>Open-source WebGL vector renderer. OpenFreeMap and MapTiler styles.</p>
+          <span class="badge ok">OpenFreeMap: no key</span>
+          <span class="badge" data-key="maptilerKey" data-label="MapTiler"></span>
+        </a>
+        <a class="card" href="/mapbox">
+          <h3>Mapbox GL JS</h3>
+          <p>Mapbox's proprietary WebGL renderer with the 3D Standard style and globe view.</p>
+          <span class="badge" data-key="mapboxToken" data-label="Mapbox token"></span>
+        </a>
+        <a class="card" href="/google">
+          <h3>Google Maps Platform</h3>
+          <p>Google's vector map with Advanced Markers, traffic/transit layers and Places nearby search. Richest place data for Indian cities.</p>
+          <span class="badge" data-key="googleMapsKey" data-label="Google key"></span>
+        </a>
+        <a class="card" href="/compare">
+          <h3>Compare (synced)</h3>
+          <p>A 2×2 grid of OpenFreeMap, MapTiler, Mapbox and Google with a synced camera and load timings.</p>
+        </a>
+      </div>
+
+      <h2>Quick comparison</h2>
+      <table>
+        <thead>
+          <tr><th></th><th>MapLibre + OpenFreeMap</th><th>MapLibre + MapTiler</th><th>Mapbox GL JS</th><th>Google Maps Platform</th></tr>
+        </thead>
+        <tbody>
+          <tr><th>Rendering</th><td colspan="2">Vector tiles, WebGL</td><td>Vector tiles, WebGL</td><td>Vector (WebGL) or raster, chosen per map ID / option</td></tr>
+          <tr><th>Key / account</th><td>None</td><td>MapTiler API key</td><td>Mapbox public token</td><td>API key + billing account (or a free, rate-limited demo key)</td></tr>
+          <tr><th>Library license</th><td colspan="2">BSD-3-Clause, self-hostable</td><td>Proprietary (Mapbox ToS, v2+)</td><td>Proprietary; loaded from Google's servers only (no npm bundle)</td></tr>
+          <tr><th>Rotate / tilt / 3D</th><td colspan="2">Yes (pitch, bearing, extrusions, terrain)</td><td>Yes (+ 3D Standard style, globe, terrain)</td><td>Yes on vector maps (tilt limited by zoom); photorealistic 3D is a separate product</td></tr>
+          <tr><th>Restyling</th><td>Fork the open style JSON</td><td>MapTiler Cloud editor</td><td>Mapbox Studio</td><td>Cloud-based map styling attached to a map ID</td></tr>
+          <tr><th>Places / POI data</th><td colspan="2">OpenStreetMap: good cafe/park coverage in Bengaluru, sparse hours and no ratings</td><td>Mapbox POIs + Search Box API</td><td>Best coverage: Places API with ratings, hours, photos (billed per request)</td></tr>
+          <tr><th>Storing data</th><td colspan="2">ODbL: store and reuse with attribution</td><td>Subject to Mapbox ToS</td><td>Strict: Places content can't be cached (place IDs can); Google data is shown on Google maps</td></tr>
+          <tr><th>Cost</th><td>Free, donation funded</td><td>Free tier, then paid</td><td>Free tier, then billed per map load</td><td>Free monthly usage per SKU, then pay-as-you-go per map load; Places billed separately</td></tr>
+          <tr><th>Vendor lock-in</th><td>Low (self-hostable)</td><td>Low (MapLibre can use other tiles)</td><td>Higher (SDK + token + styles)</td><td>Highest (SDK, data, styling and terms all tied to Google)</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">Pricing and terms change. Check each provider's site before you commit.</p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { config, renderNav } from '/common.js';
+    renderNav();
+    for (const el of document.querySelectorAll('[data-key]')) {
+      const set = Boolean(config[el.dataset.key]);
+      el.classList.add(set ? 'ok' : 'warn');
+      el.textContent = `${el.dataset.label}: ${set ? 'configured' : 'missing'}`;
+    }
+  </script>
+</body>
+</html>

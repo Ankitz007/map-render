@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mapbox pane · map-render</title>
+  <link rel="stylesheet" href="/vendor/mapbox-gl/mapbox-gl.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script>
+  <script src="/vendor/mapbox-gl/mapbox-gl.js"></script>
+</head>
+<body>
+  <div class="map" id="map"></div>
+
+  <script type="module">
+    // Embedded by compare.html: Mapbox GL can't share a document with MapLibre GL (see the note there).
+    import { config, loadSpots, spotPopup, spotColor, MAPBOX_STYLES } from '/common.js';
+
+    mapboxgl.accessToken = config.mapboxToken;
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: MAPBOX_STYLES['Mapbox Streets'],
+      center: [config.center.lng, config.center.lat],
+      zoom: config.zoom,
+    });
+
+    let handlers = { onMove() {}, onLoad() {} };
+    let isLoaded = false;
+    map.on('move', () => handlers.onMove());
+    map.once('load', () => {
+      isLoaded = true;
+      handlers.onLoad();
+    });
+
+    // Called by the (same-origin) parent to plug this map into its view sync.
+    window.connectPane = (h) => {
+      handlers = h;
+      if (isLoaded) h.onLoad();
+      return {
+        get: () => {
+          const c = map.getCenter();
+          return { lng: c.lng, lat: c.lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+        },
+        set: (v) => map.jumpTo({ center: [v.lng, v.lat], zoom: v.zoom, bearing: v.bearing, pitch: v.pitch }),
+      };
+    };
+
+    loadSpots()
+      .then((spots) => spots.forEach((spot) => new mapboxgl.Marker({ color: spotColor(spot.category) })
+        .setLngLat([spot.lng, spot.lat])
+        .setPopup(new mapboxgl.Popup().setDOMContent(spotPopup(spot)))
+        .addTo(map)))
+      .catch((err) => console.error('Could not load spots:', err));
+  </script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compare (synced) · map-render</title>
+  <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script>
+</head>
+<body>
+  <main class="grid">
+    <div class="pane" id="p-ofm"></div>
+    <div class="pane" id="p-maptiler"></div>
+    <div class="pane" id="p-mapbox"></div>
+    <div class="pane" id="p-google"></div>
+  </main>
+
+  <script type="module">
+    import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+    import {
+      config, renderNav, showMissing, loadSpots, spotPopup, spotColor, loadGoogleMaps, addGoogleSpotMarker,
+      GOOGLE_ZOOM_OFFSET, GOOGLE_AUTH_HELP, OPENFREEMAP_STYLES, maptilerStyles,
+    } from '/common.js';
+
+    renderNav();
+
+    // Panes may finish setting up at different times (Google loads async), so each one
+    // draws the saved spots itself once both are ready.
+    const spotsReady = loadSpots().catch((err) => {
+      console.error('Could not load spots:', err);
+      return [];
+    });
+    const drawSpots = (draw) => spotsReady.then((spots) => spots.forEach(draw));
+
+    // --- view sync -------------------------------------------------------
+    // A view is expressed in GL terms: { lng, lat, zoom, bearing, pitch }.
+    const adapters = [];
+    let syncing = false;
+    const broadcast = (source) => {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const view = source.get();
+        for (const a of adapters) if (a !== source) a.set(view);
+      } finally {
+        syncing = false;
+      }
+    };
+
+    function pane(id, title) {
+      const el = document.getElementById(id);
+      const label = document.createElement('div');
+      label.className = 'label';
+      label.textContent = title;
+      el.append(label);
+      const mapEl = document.createElement('div');
+      mapEl.className = 'map';
+      el.append(mapEl);
+      const t0 = performance.now();
+      let name = title;
+      return {
+        el,
+        mapEl,
+        rename: (t) => { name = t; },
+        loaded: () => { label.textContent = `${name} · loaded in ${Math.round(performance.now() - t0)} ms`; },
+      };
+    }
+
+    const glAdapter = (map, lib) => {
+      drawSpots((spot) => new lib.Marker({ color: spotColor(spot.category) })
+        .setLngLat([spot.lng, spot.lat])
+        .setPopup(new lib.Popup().setDOMContent(spotPopup(spot)))
+        .addTo(map));
+      const adapter = {
+        get: () => {
+          const c = map.getCenter();
+          return { lng: c.lng, lat: c.lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+        },
+        set: (v) => map.jumpTo({ center: [v.lng, v.lat], zoom: v.zoom, bearing: v.bearing, pitch: v.pitch }),
+      };
+      map.on('move', () => broadcast(adapter));
+      adapters.push(adapter);
+    };
+
+    const center = [config.center.lng, config.center.lat];
+
+    // --- MapLibre + OpenFreeMap -----------------------------------------
+    {
+      const p = pane('p-ofm', 'MapLibre + OpenFreeMap (vector)');
+      const map = new maplibregl.Map({ container: p.mapEl, style: OPENFREEMAP_STYLES['OpenFreeMap Liberty'], center, zoom: config.zoom });
+      map.once('load', p.loaded);
+      glAdapter(map, maplibregl);
+    }
+
+    // --- MapLibre + MapTiler ---------------------------------------------
+    {
+      const p = pane('p-maptiler', 'MapLibre + MapTiler (vector)');
+      if (!config.maptilerKey) {
+        showMissing(p.el, 'MAPTILER_API_KEY', 'MapTiler');
+      } else {
+        const style = maptilerStyles(config.maptilerKey)['MapTiler Streets'];
+        const map = new maplibregl.Map({ container: p.mapEl, style, center, zoom: config.zoom });
+        map.once('load', p.loaded);
+        glAdapter(map, maplibregl);
+      }
+    }
+
+    // --- Mapbox GL JS ------------------------------------------------------
+    // Runs in a same-origin iframe: MapLibre registers the global `Object` in its worker
+    // serializer (sets Object._classRegistryKey), which breaks Mapbox GL in the same document.
+    {
+      const p = pane('p-mapbox', 'Mapbox GL JS (vector)');
+      if (!config.mapboxToken) {
+        showMissing(p.el, 'MAPBOX_ACCESS_TOKEN', 'Mapbox GL JS');
+      } else {
+        const frame = document.createElement('iframe');
+        frame.className = 'map';
+        frame.title = 'Mapbox GL JS';
+        frame.addEventListener('load', () => {
+          const adapter = frame.contentWindow.connectPane({
+            onMove: () => broadcast(adapter),
+            onLoad: p.loaded,
+          });
+          if (adapters.length) adapter.set(adapters[0].get()); // catch up if the user already moved
+          adapters.push(adapter);
+        }, { once: true });
+        frame.src = '/mapbox-frame';
+        p.mapEl.replaceWith(frame);
+      }
+    }
+
+    // --- Google Maps (vector) ---------------------------------------------
+    // Google uses 256px tiles (zoom = GL zoom + 1) and caps tilt by zoom level, so camera
+    // changes it makes in response to set() are ignored briefly instead of echoed back.
+    {
+      const p = pane('p-google', 'Google Maps');
+      if (!config.googleMapsKey) {
+        showMissing(p.el, 'GOOGLE_MAPS_API_KEY', 'Google Maps');
+      } else {
+        const fail = (message) => {
+          const box = document.createElement('div');
+          box.className = 'missing';
+          box.style.zIndex = '1001';
+          box.textContent = message;
+          p.el.append(box);
+        };
+        window.addEventListener('google-maps-auth-failure', () => fail(GOOGLE_AUTH_HELP), { once: true });
+        (async () => {
+          await loadGoogleMaps();
+          const [{ Map, InfoWindow, RenderingType }, markerLib] = await Promise.all([
+            google.maps.importLibrary('maps'),
+            google.maps.importLibrary('marker'),
+          ]);
+          const v = adapters[0]?.get() ?? { lng: center[0], lat: center[1], zoom: config.zoom, bearing: 0, pitch: 0 };
+          const map = new Map(p.mapEl, {
+            center: { lat: v.lat, lng: v.lng },
+            zoom: v.zoom + GOOGLE_ZOOM_OFFSET,
+            heading: v.bearing,
+            tilt: v.pitch,
+            mapId: config.googleMapId,
+            renderingType: RenderingType.VECTOR,
+            tiltInteractionEnabled: true,
+            headingInteractionEnabled: true,
+            gestureHandling: 'greedy',
+            disableDefaultUI: true,
+            zoomControl: true,
+          });
+          // Google silently falls back to raster when WebGL isn't good enough, so report what it chose.
+          google.maps.event.addListenerOnce(map, 'tilesloaded', () => {
+            p.rename(`Google Maps (${String(map.getRenderingType()).toLowerCase()})`);
+            p.loaded();
+          });
+
+          let lastSetAt = 0;
+          const adapter = {
+            get: () => {
+              const c = map.getCenter();
+              return {
+                lng: c.lng(), lat: c.lat(), zoom: map.getZoom() - GOOGLE_ZOOM_OFFSET,
+                bearing: map.getHeading() ?? 0, pitch: map.getTilt() ?? 0,
+              };
+            },
+            set: (view) => {
+              lastSetAt = performance.now();
+              map.moveCamera({
+                center: { lat: view.lat, lng: view.lng },
+                zoom: view.zoom + GOOGLE_ZOOM_OFFSET,
+                heading: view.bearing,
+                tilt: view.pitch,
+              });
+            },
+          };
+          const onCamera = () => {
+            if (performance.now() - lastSetAt > 250) broadcast(adapter);
+          };
+          for (const ev of ['center_changed', 'zoom_changed', 'heading_changed', 'tilt_changed']) map.addListener(ev, onCamera);
+          adapters.push(adapter);
+
+          const info = new InfoWindow();
+          drawSpots((spot) => addGoogleSpotMarker(map, markerLib, info, spot, spotPopup(spot)));
+        })().catch((err) => {
+          console.error(err);
+          fail(err.message);
+        });
+      }
+    }
+  </script>
+</body>
+</html>

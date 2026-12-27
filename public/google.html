@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Google Maps · map-render</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script>
+</head>
+<body>
+  <main class="stage" id="stage"><div class="map" id="map"></div></main>
+
+  <script type="module">
+    import {
+      config, renderNav, createPanel, showMissing, styleSelect, setupSpots, loadGoogleMaps, addGoogleSpotMarker,
+      GOOGLE_MAP_TYPES, GOOGLE_ZOOM_OFFSET, GOOGLE_AUTH_HELP,
+    } from '/common.js';
+
+    // Places API (New) primary types: https://developers.google.com/maps/documentation/places/web-service/place-types
+    const PLACE_SEARCHES = {
+      'Cafes': ['cafe', 'coffee_shop'],
+      'Restaurants': ['restaurant'],
+      'Bars & pubs': ['bar', 'pub'],
+      'Parks': ['park'],
+      'Attractions & museums': ['tourist_attraction', 'museum', 'art_gallery'],
+      'Fun (clubs, bowling, arcades)': ['night_club', 'bowling_alley', 'amusement_center', 'amusement_park'],
+    };
+    // A request is billed at the highest SKU among these fields (rating/userRatingCount are a higher tier).
+    const PLACE_FIELDS = ['displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'googleMapsURI'];
+
+    renderNav();
+    const stage = document.getElementById('stage');
+
+    if (!config.googleMapsKey) {
+      showMissing(stage, 'GOOGLE_MAPS_API_KEY', 'Google Maps Platform');
+    } else {
+      const t0 = performance.now();
+      const panel = createPanel(
+        stage,
+        'Google Maps JavaScript API',
+        'Vector map: Shift-drag or the on-map controls to tilt & rotate. Zoom is in Google units (GL zoom + 1). '
+          + 'Load time includes downloading the API. Billed per map load beyond the monthly free usage.',
+      );
+      const error = document.createElement('p');
+      error.className = 'error';
+      panel.slot.append(error);
+      window.addEventListener('google-maps-auth-failure', () => { error.textContent = GOOGLE_AUTH_HELP; });
+
+      try {
+        await init(panel, t0);
+      } catch (err) {
+        console.error(err);
+        error.textContent = err.message;
+      }
+    }
+
+    async function init(panel, t0) {
+      await loadGoogleMaps();
+      const [
+        { Map, InfoWindow, RenderingType, TrafficLayer, TransitLayer, BicyclingLayer },
+        markerLib,
+        placesLib,
+        { spherical },
+      ] = await Promise.all([
+        google.maps.importLibrary('maps'),
+        google.maps.importLibrary('marker'),
+        google.maps.importLibrary('places'),
+        google.maps.importLibrary('geometry'),
+      ]);
+      panel.el.querySelector('h2').textContent = `Google Maps JS API ${google.maps.version}`;
+
+      const mapEl = document.getElementById('map');
+      const map = new Map(mapEl, {
+        center: config.center,
+        zoom: config.zoom + GOOGLE_ZOOM_OFFSET,
+        mapId: config.googleMapId, // required for Advanced Markers and vector rendering
+        renderingType: RenderingType.VECTOR,
+        tiltInteractionEnabled: true,
+        headingInteractionEnabled: true,
+        gestureHandling: 'greedy',
+        mapTypeControl: false,
+        rotateControl: true,
+      });
+
+      panel.slot.append(styleSelect(
+        [{ label: 'Google map type', styles: GOOGLE_MAP_TYPES }],
+        (type) => map.setMapTypeId(type),
+      ));
+
+      const layers = document.createElement('div');
+      layers.className = 'layers';
+      for (const [label, Layer] of [['Traffic', TrafficLayer], ['Transit', TransitLayer], ['Bicycling', BicyclingLayer]]) {
+        const layer = new Layer();
+        const box = Object.assign(document.createElement('input'), { type: 'checkbox' });
+        box.addEventListener('change', () => layer.setMap(box.checked ? map : null));
+        const wrap = document.createElement('label');
+        wrap.append(box, label);
+        layers.append(wrap);
+      }
+      const rendering = document.createElement('p');
+      rendering.className = 'muted';
+      panel.slot.append(layers, rendering);
+
+      const info = new InfoWindow();
+      const hello = new markerLib.AdvancedMarkerElement({ map, position: config.center, title: 'Hello', gmpClickable: true });
+      const sayHello = () => {
+        info.setContent('Hello from Google Maps!');
+        info.open({ anchor: hello, map });
+      };
+      hello.addEventListener('gmp-click', sayHello);
+      sayHello();
+
+      setupPlaces(panel.el, map, info, placesLib, markerLib, spherical);
+      const onSpotClick = setupSpots(panel.el, mapEl, (spot, popup) => addGoogleSpotMarker(map, markerLib, info, spot, popup));
+
+      google.maps.event.addListenerOnce(map, 'tilesloaded', () => {
+        panel.loaded(performance.now() - t0);
+        rendering.textContent = `Rendering: ${map.getRenderingType()} · map ID: ${config.googleMapId}`;
+      });
+      const update = () => {
+        const c = map.getCenter();
+        if (c) panel.view(c.lat(), c.lng(), map.getZoom());
+      };
+      map.addListener('bounds_changed', update);
+      map.addListener('click', (e) => {
+        if (!e.latLng) return;
+        const lat = e.latLng.lat();
+        const lng = e.latLng.lng();
+        panel.clicked(lat, lng);
+        // While placing a spot, don't open Google's own info window for a clicked POI.
+        if (onSpotClick(lat, lng) && e.placeId) e.stop();
+      });
+      update();
+    }
+
+    function setupPlaces(panelEl, map, info, { Place, SearchNearbyRankPreference }, { AdvancedMarkerElement, PinElement }, spherical) {
+      const section = document.createElement('section');
+      section.className = 'places';
+      const title = document.createElement('strong');
+      title.textContent = 'Nearby places (Places API)';
+      const kind = document.createElement('select');
+      for (const label of Object.keys(PLACE_SEARCHES)) kind.append(new Option(label, label));
+      const searchBtn = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Search area' });
+      const clearBtn = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Clear' });
+      const row = document.createElement('div');
+      row.className = 'places-row';
+      row.append(kind, searchBtn, clearBtn);
+      const msg = document.createElement('p');
+      const list = document.createElement('ol');
+      const note = document.createElement('p');
+      note.className = 'muted';
+      note.textContent = 'Top 20 by popularity in the visible area. Each search is a billed Places request. '
+        + 'Results stay on screen only: Google\'s terms limit caching Places data, so they are not saved as spots.';
+      section.append(title, row, msg, list, note);
+      panelEl.append(section);
+
+      let markers = [];
+      const clear = () => {
+        for (const m of markers) m.map = null;
+        markers = [];
+        list.replaceChildren();
+        msg.textContent = '';
+        msg.className = '';
+        info.close();
+      };
+      clearBtn.addEventListener('click', clear);
+
+      searchBtn.addEventListener('click', async () => {
+        const bounds = map.getBounds();
+        const center = map.getCenter();
+        if (!bounds || !center) return;
+        const diagonal = spherical.computeDistanceBetween(bounds.getNorthEast(), bounds.getSouthWest());
+        const radius = Math.min(50000, Math.max(100, diagonal / 2)); // API max radius is 50 km
+        searchBtn.disabled = true;
+        msg.className = '';
+        msg.textContent = 'Searching…';
+        try {
+          const { places } = await Place.searchNearby({
+            fields: PLACE_FIELDS,
+            locationRestriction: { center, radius },
+            includedPrimaryTypes: PLACE_SEARCHES[kind.value],
+            maxResultCount: 20,
+            rankPreference: SearchNearbyRankPreference.POPULARITY,
+          });
+          clear();
+          places.forEach((place, i) => {
+            const content = placeContent(place);
+            const marker = new AdvancedMarkerElement({
+              map, position: place.location, title: place.displayName ?? '', gmpClickable: true,
+            });
+            marker.append(new PinElement({
+              background: '#1a73e8', borderColor: '#fff', glyphColor: '#fff', glyphText: String(i + 1),
+            }));
+            const open = () => {
+              info.setContent(content);
+              info.open({ anchor: marker, map });
+            };
+            marker.addEventListener('gmp-click', open);
+            markers.push(marker);
+
+            const item = document.createElement('li');
+            const link = Object.assign(document.createElement('button'), {
+              type: 'button', textContent: place.displayName ?? 'Unnamed place',
+            });
+            link.addEventListener('click', () => {
+              map.panTo(place.location);
+              open();
+            });
+            item.append(link);
+            list.append(item);
+          });
+          msg.textContent = places.length
+            ? `${places.length} result${places.length === 1 ? '' : 's'} (max 20 per request)`
+            : 'No results here. Zoom out or move the map.';
+        } catch (err) {
+          console.error(err);
+          msg.className = 'error';
+          msg.textContent = `Places search failed: ${err.message} (is "Places API (New)" enabled for this key?)`;
+        } finally {
+          searchBtn.disabled = false;
+        }
+      });
+    }
+
+    function placeContent(place) {
+      const el = document.createElement('div');
+      el.className = 'spot-popup';
+      const name = document.createElement('strong');
+      name.textContent = place.displayName ?? 'Unnamed place';
+      el.append(name);
+      if (place.rating != null) {
+        const rating = document.createElement('div');
+        rating.textContent = `★ ${place.rating.toFixed(1)} · ${place.userRatingCount ?? 0} ratings`;
+        el.append(rating);
+      }
+      if (place.formattedAddress) {
+        const address = document.createElement('p');
+        address.className = 'muted';
+        address.textContent = place.formattedAddress;
+        el.append(address);
+      }
+      if (place.googleMapsURI?.startsWith('https://')) {
+        const link = Object.assign(document.createElement('a'), {
+          href: place.googleMapsURI, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open in Google Maps',
+        });
+        el.append(link);
+      }
+      return el;
+    }
+  </script>
+</body>
+</html>

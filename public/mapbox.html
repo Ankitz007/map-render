@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mapbox GL JS · map-render</title>
+  <link rel="stylesheet" href="/vendor/mapbox-gl/mapbox-gl.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script>
+  <script src="/vendor/mapbox-gl/mapbox-gl.js"></script>
+</head>
+<body>
+  <main class="stage" id="stage"><div class="map" id="map"></div></main>
+
+  <script type="module">
+    import { config, renderNav, createPanel, showMissing, styleSelect, setupSpots, spotColor, MAPBOX_STYLES } from '/common.js';
+
+    renderNav();
+    const stage = document.getElementById('stage');
+
+    if (!config.mapboxToken) {
+      showMissing(stage, 'MAPBOX_ACCESS_TOKEN', 'Mapbox GL JS');
+    } else {
+      const t0 = performance.now();
+      const panel = createPanel(
+        stage,
+        `Mapbox GL JS ${mapboxgl.version} (vector, WebGL)`,
+        'Needs a public pk.* token. Billed per map load beyond the free tier. Right-drag / Ctrl-drag to rotate & tilt.',
+      );
+
+      mapboxgl.accessToken = config.mapboxToken;
+      const map = new mapboxgl.Map({
+        container: 'map',
+        style: MAPBOX_STYLES['Mapbox Standard (3D)'],
+        center: [config.center.lng, config.center.lat],
+        zoom: config.zoom,
+      });
+
+      panel.slot.append(styleSelect(
+        [{ label: 'Mapbox', styles: MAPBOX_STYLES }],
+        (url) => map.setStyle(url),
+      ));
+
+      map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), 'top-right');
+      map.addControl(new mapboxgl.FullscreenControl(), 'top-right');
+      map.addControl(new mapboxgl.ScaleControl(), 'bottom-left');
+
+      new mapboxgl.Marker()
+        .setLngLat([config.center.lng, config.center.lat])
+        .setPopup(new mapboxgl.Popup().setText('Hello from Mapbox GL JS!'))
+        .addTo(map)
+        .togglePopup();
+
+      const onSpotClick = setupSpots(panel.el, map.getContainer(), (spot, popup) => {
+        const m = new mapboxgl.Marker({ color: spotColor(spot.category) })
+          .setLngLat([spot.lng, spot.lat])
+          .setPopup(new mapboxgl.Popup().setDOMContent(popup))
+          .addTo(map);
+        return () => m.remove();
+      });
+
+      map.once('load', () => panel.loaded(performance.now() - t0));
+      const update = () => {
+        const c = map.getCenter();
+        panel.view(c.lat, c.lng, map.getZoom());
+      };
+      map.on('move', update);
+      map.on('click', (e) => {
+        panel.clicked(e.lngLat.lat, e.lngLat.lng);
+        onSpotClick(e.lngLat.lat, e.lngLat.lng);
+      });
+      update();
+    }
+  </script>
+</body>
+</html>

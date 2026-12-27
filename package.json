@@ -1,0 +1,21 @@
+{
+  "name": "map-render",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Demo server comparing MapLibre GL (OpenFreeMap / MapTiler), Mapbox GL JS and Google Maps Platform",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^4.22.3",
+    "mapbox-gl": "^3.37.1",
+    "maplibre-gl": "^6.23.1"
+  }
+}
